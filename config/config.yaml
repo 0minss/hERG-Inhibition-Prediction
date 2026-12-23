@@ -1,0 +1,171 @@
+project:
+  name: hERG_simple_scaffold_gbdt
+  target: hERG_inhibition
+  id_column: id
+  smiles_column: smiles
+  seed: 2026
+  metric: mae
+
+paths:
+  # Change this to the folder that contains train/, test/, sample_submission.csv.
+  data_root: /content/drive/MyDrive
+  train_csv: train/train_all_feature.csv
+  test_csv: test/test_all_feature.csv
+  sample_submission_csv: sample_submission.csv
+  model_dir: model
+  model_path: model/ensemble.joblib
+  output_dir: outputs
+  submission_csv: submission.csv
+
+data:
+  # EDA-driven 10-member ensemble:
+  # Base views use XGBoost + LightGBM; RDKit family views use fast LightGBM heads.
+  feature_mode: all_features
+  feature_variants:
+    - smiles_meta
+    - all_features
+    - rdkit_descriptor
+    - morgan
+    - chemberta
+    - rdkit_physchem
+    - rdkit_topology
+    - rdkit_fragment_enriched
+    - rdkit_vsa
+    - rdkit_estate
+    - rdkit_autocorr
+    - rdkit_core_no_fragment
+  drop_constant_features: true
+  min_morgan_count: 5
+  target_clip:
+    enabled: false
+  smiles_meta_features:
+    enabled: true
+  rdkit_descriptor_features:
+    enabled_modes: []
+    add_ipc_log1p: true
+    add_count_presence_flags: true
+    add_rdkit_family_aggregates: true
+    drop_raw_ipc: false
+  validation:
+    strategy: target_stratified
+    n_splits: 5
+  smoke:
+    n_train_rows: 512
+    n_test_rows: 128
+    n_splits: 2
+    max_features: 512
+
+ensemble:
+  # Fit weights on target-stratified OOF, then add prediction-relation meta models.
+  weighting_method: slsqp_shrink
+  shrink_to_equal: 0.05
+  max_member_weight: 0.60
+  full_train:
+    enabled: true
+    weight_fraction: 0.35
+    extra_iterations: 200
+  stacking:
+    enabled: true
+    include_weighted_base: true
+    models:
+      - ridge
+      - hist_gbdt
+      - extra_trees
+    max_meta_weight: 0.70
+    meta_shrink_to_base: 0.03
+    loss: absolute_error
+    learning_rate: 0.18
+    max_iter: 300
+    max_leaf_nodes: 15
+    n_estimators: 96
+    max_depth: 4
+    max_features: 0.8
+    min_samples_leaf: 20
+    l2_regularization: 0.02
+    early_stopping: true
+    validation_fraction: 0.15
+    n_iter_no_change: 20
+  postprocess:
+    clipping: none
+    tune_global_shift: true
+    min_shift_improvement: 0.005
+    loose_clip_min: -120.0
+    loose_clip_max: 130.0
+
+gbdt:
+  xgboost:
+    enabled: true
+    tree_method: hist
+    device: cuda
+    objective: reg:squarederror
+    eval_metric: mae
+    max_depth: 6
+    learning_rate: 0.045
+    n_estimators: 5200
+    subsample: 0.90
+    colsample_bytree: 0.85
+    min_child_weight: 8
+    reg_alpha: 0.05
+    reg_lambda: 2.0
+    random_state: 2026
+    early_stopping_rounds: 260
+    n_jobs: -1
+  lightgbm:
+    enabled: true
+    device_type: gpu
+    objective: regression_l1
+    metric: l1
+    learning_rate: 0.12
+    num_leaves: 63
+    max_depth: -1
+    n_estimators: 2800
+    min_child_samples: 60
+    feature_fraction: 0.85
+    bagging_fraction: 0.90
+    bagging_freq: 1
+    lambda_l1: 0.05
+    lambda_l2: 2.0
+    seed: 2026
+    early_stopping_round: 120
+    verbosity: -1
+    n_jobs: -1
+  lightgbm_variants:
+    - name: l2
+      objective: regression
+      metric: l2
+    - name: huber
+      objective: huber
+      metric: huber
+      alpha: 0.85
+    - name: fair
+      objective: fair
+      metric: l1
+      fair_c: 1.0
+
+gbdt_feature_overrides:
+  rdkit_physchem: &fast_structure_view
+    xgboost:
+      enabled: false
+    lightgbm:
+      learning_rate: 0.14
+      n_estimators: 2200
+      num_leaves: 31
+      min_child_samples: 45
+      feature_fraction: 0.90
+      early_stopping_round: 90
+    lightgbm_variants:
+      - name: fair
+        objective: fair
+        metric: l1
+        fair_c: 1.0
+  rdkit_topology: *fast_structure_view
+  rdkit_fragment_enriched: *fast_structure_view
+  rdkit_vsa: *fast_structure_view
+  rdkit_estate: *fast_structure_view
+  rdkit_autocorr: *fast_structure_view
+  rdkit_core_no_fragment: *fast_structure_view
+
+runtime:
+  progress_eval_period: 100
+  num_workers: 2
+  deterministic: false
